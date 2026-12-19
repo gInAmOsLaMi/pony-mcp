@@ -1,3 +1,4 @@
+use "files"
 use "json"
 
 type ReqId is (I64 | String | None)
@@ -7,9 +8,11 @@ actor PonyWebMCP
   The main MCP server actor handling JSON-RPC requests.
   """
   let _env: Env
+  let _gh_token: (String val | None)
 
   new create(env: Env) =>
     _env = env
+    _gh_token = _read_gh_token(env)
 
   be handle_line(line: String) =>
   """
@@ -109,7 +112,7 @@ actor PonyWebMCP
     let capabilities = JSONObject.update("tools", JSONObject)
     let server_info = JSONObject
       .update("name", "PonyWebMCP")
-      .update("version", "0.6.0")
+      .update("version", "0.7.0")
     JSONObject
       .update("protocolVersion", version)
       .update("capabilities", capabilities)
@@ -139,7 +142,7 @@ actor PonyWebMCP
 
     let fetch_tool = JSONObject
       .update("name", "fetch")
-      .update("description", "Fetch web page via curl, return cleaned text; HTTP 4xx/5xx responses surface as errors, not content")
+      .update("description", "Fetch web page via curl, return cleaned text; HTTP 4xx/5xx surface as errors; api.github.com uses your token when available")
       .update("inputSchema", input_schema)
 
     let browser_tool = JSONObject
@@ -163,10 +166,49 @@ actor PonyWebMCP
     end
     let offset = _get_usize_arg(args, "offset", 0)
     let limit = _get_usize_arg(args, "limit", 15_000)
-    let kind = FetchPage(url, offset, limit)
+    let auth: (String val | None) =
+      if url.at("https://api.github.com/", 0) then _gh_token else None end
+    let kind = FetchPage(url, offset, limit, auth)
     if not CurlRunner.run(_get_auth(), this, id_val, kind) then
       _send_error(id_val, -32603, "Failed to start curl process")
     end
+
+  fun tag _env_var(env: Env, key: String val): String val =>
+    """
+    Lookup in env.vars (KEY=VALUE strings); empty when absent.
+    """
+    let prefix: String val = recover val key + "=" end
+    for kv in env.vars.values() do
+      if kv.at(prefix, 0) then
+        let cut: String val = kv.substring(prefix.size().isize())
+        return cut
+      end
+    end
+    ""
+
+  fun tag _read_gh_token(env: Env): (String val | None) =>
+    """
+    GITHUB_TOKEN first; else the github.com line of ~/.git-credentials,
+    the text between ':' and the last '@'. None when neither is found.
+    """
+    let tok = _env_var(env, "GITHUB_TOKEN").trim()
+    if tok.size() > 0 then return tok end
+    let home = _env_var(env, "HOME")
+    if home.size() == 0 then return None end
+    let cred = FilePath(FileAuth(env.root), home + "/.git-credentials")
+    let f = File(cred)
+    for line in f.lines() do
+      if line.at("https://", 0) and line.contains("github.com") then
+        try
+          let at = line.rfind("@")?
+          let head = line.substring(8, at)
+          let colon = head.find(":")?
+          let cut: String val = line.substring(colon + 9, at)
+          return cut
+        end
+      end
+    end
+    None
 
   fun _handle_browser_fetch(id_val: ReqId, args: JSONObject) ? =>
     let url = args("url")? as String

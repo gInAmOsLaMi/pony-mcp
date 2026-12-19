@@ -5,15 +5,24 @@ use "process"
 class val FetchPage
   """
   A fetch page request containing URL, offset, and limit parameters.
+  `auth`, when set, is a bearer token sent as an Authorization header;
+  callers set it only for trusted hosts (api.github.com).
   """
   let url: String
   let offset: USize
   let limit: USize
+  let auth: (String val | None)
 
-  new val create(url': String, offset': USize = 0, limit': USize = 15_000) =>
+  new val create(
+    url': String,
+    offset': USize = 0,
+    limit': USize = 15_000,
+    auth': (String val | None) = None)
+  =>
     url = url'
     offset = offset'
     limit = limit'
+    auth = auth'
 
 class val ChromiumFetchPage
   """
@@ -48,13 +57,7 @@ primitive CurlRunner
     let notify = recover iso ProcessFetchNotify(mcp, id_val, kind) end
     // curl sends the page body to stderr (--output) and the final HTTP
     // status code to stdout (--write-out), keeping status out of content.
-    let args: Array[String] val =
-      recover val
-        [ "curl"; "-sL"; "--proto"; "=http,https"; "--max-time"; "15"
-          "-A"; "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"
-          "--output"; "/dev/stderr"; "--write-out"; "%{http_code}"
-          kind.url ]
-      end
+    let args = _curl_args(kind)
 
     match \exhaustive\ StartProcess(
       StartProcessAuth(auth),
@@ -69,6 +72,32 @@ primitive CurlRunner
     | let err: ProcessError =>
       false
     end
+
+  fun tag _curl_args(kind: FetchPage): Array[String] val =>
+    """
+    Build the curl argv. With auth, the token goes out as a bearer
+    header; --max-redirs bounds redirect re-sends of that header
+    (redirect targets still stay https per --proto-redir).
+    """
+    let a: Array[String val] iso = recover Array[String val] end
+    a.push("curl")
+    a.push("-sL")
+    a.push("--proto"); a.push("=http,https")
+    a.push("--max-time"); a.push("15")
+    a.push("-A"); a.push(_user_agent())
+    match kind.auth
+    | let t: String val =>
+      a.push("-H"); a.push("Authorization: Bearer " + t)
+      a.push("--max-redirs"); a.push("5")
+    | None => None
+    end
+    a.push("--output"); a.push("/dev/stderr")
+    a.push("--write-out"); a.push("%{http_code}")
+    a.push(kind.url)
+    consume a
+
+  fun tag _user_agent(): String val =>
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"
 
 primitive ChromiumRunner
   """
