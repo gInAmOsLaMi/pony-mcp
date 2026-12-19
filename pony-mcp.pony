@@ -71,6 +71,7 @@ actor PonyWebMCP
         match tool_name
         | "fetch" => _handle_fetch(id_val, args)?
         | "browser_fetch" => _handle_browser_fetch(id_val, args)?
+        | "gh_thread" => _handle_gh_thread(id_val, args)
         else _send_error(id_val, -32601, "Method not found: " + tool_name)
         end
       else _send_error(id_val, -32601, "Method not found: " + method)
@@ -137,6 +138,9 @@ actor PonyWebMCP
       -32603,
       "HTTP " + http.string() + " -- " + detail)
 
+  be deliver_gh_digest(id_val: ReqId, raw: String val) =>
+    _send_result_text(id_val, GhDigest.digest(consume raw))
+
   fun _get_usize_arg(args: JSONObject, key: String, default: USize): USize =>
     try
       match args(key)?
@@ -150,7 +154,7 @@ actor PonyWebMCP
     let capabilities = JSONObject.update("tools", JSONObject)
     let server_info = JSONObject
       .update("name", "PonyWebMCP")
-      .update("version", "0.9.0")
+      .update("version", "0.10.0")
     JSONObject
       .update("protocolVersion", version)
       .update("capabilities", capabilities)
@@ -195,9 +199,32 @@ actor PonyWebMCP
       .update("description", "Render page using headless Chromium")
       .update("inputSchema", input_schema)
 
+    let gh_props = JSONObject
+      .update("owner",
+        JSONObject.update("type", "string")
+          .update("description", "GitHub repo owner"))
+      .update("repo",
+        JSONObject.update("type", "string")
+          .update("description", "GitHub repo name"))
+      .update("number",
+        JSONObject.update("type", "integer")
+          .update("description", "Issue or pull request number"))
+    let gh_schema = JSONObject
+      .update("type", "object")
+      .update("properties", gh_props)
+      .update("required",
+        JSONArray.push("owner").push("repo").push("number"))
+    let gh_tool = JSONObject
+      .update("name", "gh_thread")
+      .update("description",
+        "GitHub thread digest: state, labels, comments, last comment " +
+          "author, review states (api.github.com, authenticated)")
+      .update("inputSchema", gh_schema)
+
     let tools = JSONArray
       .push(fetch_tool)
       .push(browser_tool)
+      .push(gh_tool)
     JSONObject.update("tools", tools)
 
   fun ref _handle_fetch(id_val: ReqId, args: JSONObject) ? =>
@@ -241,6 +268,39 @@ actor PonyWebMCP
         format
     end
     k
+
+  fun _handle_gh_thread(id_val: ReqId, args: JSONObject) =>
+    """
+    One-call GitHub thread digest: issue state, labels, comment count,
+    last comment author, PR reviews. Needs the token (API-only tool).
+    """
+    let owner = _get_str_arg(args, "owner", "")
+    let repo = _get_str_arg(args, "repo", "")
+    let number = _get_i64_arg(args, "number")
+    if (owner.size() == 0) or (repo.size() == 0) or (number == 0) then
+      _send_error(id_val, -32602,
+        "gh_thread needs owner, repo, and number")
+      return
+    end
+    match _gh_token
+    | let tok: String val =>
+      let kind = GhDigestPage(owner, repo, number, tok)
+      if not GhDigestRunner.run(_get_auth(), this, id_val, kind) then
+        _send_error(id_val, -32603, "Failed to start curl process")
+      end
+    | None =>
+      _send_error(id_val, -32603,
+        "no GitHub token (set GITHUB_TOKEN or ~/.git-credentials)")
+    end
+
+  fun tag _get_i64_arg(args: JSONObject, key: String): I64 =>
+    try
+      match args(key)?
+      | let i: I64 => i
+      else 0
+      end
+    else 0
+    end
 
   fun tag _get_str_arg(
     args: JSONObject,

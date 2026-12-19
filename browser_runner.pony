@@ -47,7 +47,86 @@ class val ChromiumFetchPage
     limit = limit'
     format = format'
 
-type FetchKind is (FetchPage | ChromiumFetchPage)
+type FetchKind is (FetchPage | ChromiumFetchPage | GhDigestPage)
+
+class val GhDigestPage
+  """
+  Three api.github.com URLs fetched by one curl process (issue,
+  comments, reviews); --write-out delimits the stages so GhDigest can
+  assemble the thread digest in a single round of plumbing.
+  """
+  let owner: String val
+  let repo: String val
+  let number: I64
+  let auth: (String val | None)
+
+  new val create(
+    owner': String val,
+    repo': String val,
+    number': I64,
+    auth': (String val | None))
+  =>
+    owner = owner'
+    repo = repo'
+    number = number'
+    auth = auth'
+
+primitive GhDigestRunner
+  """
+  One curl, three api.github.com URLs, write-out boundaries between the
+  stages. Requires a token (the URLs are GitHub API); no auth, no run.
+  """
+  fun run(
+    auth: AmbientAuth,
+    mcp: PonyWebMCP tag,
+    id_val: ReqId,
+    kind: GhDigestPage)
+    : Bool
+  =>
+    match kind.auth
+    | None => false
+    | let tok: String val =>
+      let curl = FilePath(FileAuth(auth), "/usr/bin/curl")
+      let notify =
+        recover iso ProcessFetchNotify(mcp, id_val, kind) end
+      let base: String val = "https://api.github.com/repos/" +
+        kind.owner + "/" + kind.repo
+      let num = kind.number.string()
+      let args = _digest_args(base, num, tok)
+      match \exhaustive\ StartProcess(
+        StartProcessAuth(auth),
+        ApplyReleaseBackpressureAuth(auth),
+        consume notify,
+        curl,
+        args,
+        recover val Array[String] end)
+      | let pm: ProcessMonitor =>
+        pm.done_writing()
+        true
+      | let err: ProcessError =>
+        false
+      end
+    end
+
+  fun tag _digest_args(
+    base: String val,
+    num: String val,
+    tok: String val): Array[String val] val
+  =>
+    let a: Array[String val] iso = recover Array[String val] end
+    a.push("curl")
+    a.push("-sL")
+    a.push("--proto"); a.push("=https")
+    a.push("--max-time"); a.push("20")
+    a.push("--max-redirs"); a.push("5")
+    a.push("-H"); a.push("Authorization: Bearer " + tok)
+    a.push("-H"); a.push("Accept: application/vnd.github+json")
+    a.push("-H"); a.push("X-GitHub-Api-Version: 2022-11-28")
+    a.push("-w"); a.push("\nCODE=%{http_code}\n@@GHD@@\n")
+    a.push(base + "/issues/" + num)
+    a.push(base + "/issues/" + num + "/comments?per_page=100")
+    a.push(base + "/pulls/" + num + "/reviews?per_page=100")
+    consume a
 
 primitive CurlRunner
   """
@@ -193,12 +272,14 @@ class ProcessFetchNotify is ProcessNotify
     match \exhaustive\ _kind
     | let p: FetchPage => _status.append(consume data)
     | let cp: ChromiumFetchPage => _body.append(consume data)
+    | let gd: GhDigestPage => _body.append(consume data)
     end
 
   fun ref stderr(process: ProcessMonitor ref, data: Array[U8] iso) =>
     match \exhaustive\ _kind
     | let p: FetchPage => _body.append(consume data)
     | let cp: ChromiumFetchPage => None
+    | let gd: GhDigestPage => None
     end
 
   fun ref dispose(process: ProcessMonitor ref, status: ProcessExitStatus) =>
@@ -227,6 +308,12 @@ class ProcessFetchNotify is ProcessNotify
       if exit == 0 then
         _mcp.deliver_fetch_result(_id_val, cp.url, body, cp.offset,
           cp.limit, cp.format)
+      else
+        _mcp.deliver_fetch_error(_id_val, exit)
+      end
+    | let gd: GhDigestPage =>
+      if exit == 0 then
+        _mcp.deliver_gh_digest(_id_val, body)
       else
         _mcp.deliver_fetch_error(_id_val, exit)
       end
