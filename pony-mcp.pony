@@ -84,15 +84,32 @@ actor PonyWebMCP
     url: String val,
     body: String val,
     offset: USize = 0,
-    limit: USize = 15_000)
+    limit: USize = 15_000,
+    format: String val = "markdown")
   =>
   """
-  Delivers fetch results to the client with title and cleaned content,
+  Delivers fetch results to the client with title and rendered content
+  (markdown by default; text mode keeps the old tag-stripping output),
   caching the delivered text briefly so repeat reads cost nothing.
   """
     let title = HTMLCleaner.extract_title(body.clone())
     (let cleaned, let total, let has_more) =
-      HTMLCleaner.strip_html_chunk(consume body, offset, limit)
+      if format == "markdown" then
+        let full = MDRenderer.render(body)
+        let full_size = full.size()
+        if offset >= full_size then
+          ("", full_size, false)
+        else
+          let end_pos = (offset + limit).min(full_size)
+          let slice: String val = full.substring(offset.isize(),
+            end_pos.isize())
+          let shown: String val =
+            if end_pos < full_size then slice + "..." else slice end
+          (shown, full_size, end_pos < full_size)
+        end
+      else
+        HTMLCleaner.strip_html_chunk(consume body, offset, limit)
+      end
     let header =
       if title.size() > 0 then
         "Title: " + title + "\nTotal-Chars: " + total.string() +
@@ -103,7 +120,7 @@ actor PonyWebMCP
     let text: String val = header + cleaned
     if _cache.size() > 48 then _cache.clear() end
     let five_min: U64 = Time.millis() + 300_000
-    _cache.update(_cache_key(url, offset, limit),
+    _cache.update(_cache_key(url, offset, limit, format),
       CacheEntry(text, five_min))
     let text_item = JSONObject
       .update("type", "text")
@@ -133,7 +150,7 @@ actor PonyWebMCP
     let capabilities = JSONObject.update("tools", JSONObject)
     let server_info = JSONObject
       .update("name", "PonyWebMCP")
-      .update("version", "0.8.0")
+      .update("version", "0.9.0")
     JSONObject
       .update("protocolVersion", version)
       .update("capabilities", capabilities)
@@ -151,11 +168,18 @@ actor PonyWebMCP
       .update("type", "integer")
       .update("description", "Maximum characters to return")
       .update("default", I64(15000))
+    let format_prop = JSONObject
+      .update("type", "string")
+      .update("description",
+        "Render mode: markdown (default, structure preserved) or text " +
+          "(tags stripped to plain text)")
+      .update("enum", JSONArray.push("markdown").push("text"))
 
     let props = JSONObject
       .update("url", url_prop)
       .update("offset", offset_prop)
       .update("limit", limit_prop)
+      .update("format", format_prop)
     let input_schema = JSONObject
       .update("type", "object")
       .update("properties", props)
@@ -187,7 +211,8 @@ actor PonyWebMCP
     end
     let offset = _get_usize_arg(args, "offset", 0)
     let limit = _get_usize_arg(args, "limit", 15_000)
-    let key = _cache_key(url, offset, limit)
+    let format = _get_str_arg(args, "format", "markdown")
+    let key = _cache_key(url, offset, limit, format)
     let now = Time.millis()
     if _cache.contains(key) then
       try
@@ -201,7 +226,7 @@ actor PonyWebMCP
     end
     let auth: (String val | None) =
       if url.at("https://api.github.com/", 0) then _gh_token else None end
-    let kind = FetchPage(url, offset, limit, auth)
+    let kind = FetchPage(url, offset, limit, auth, format)
     if not CurlRunner.run(_get_auth(), this, id_val, kind) then
       _send_error(id_val, -32603, "Failed to start curl process")
     end
@@ -209,10 +234,25 @@ actor PonyWebMCP
   fun tag _cache_key(
     url: String val,
     offset: USize,
-    limit: USize): String val =>
-    let k: String val =
-      recover val url + "\t" + offset.string() + "\t" + limit.string() end
+    limit: USize,
+    format: String val): String val =>
+    let k: String val = recover val
+      url + "\t" + offset.string() + "\t" + limit.string() + "\t" +
+        format
+    end
     k
+
+  fun tag _get_str_arg(
+    args: JSONObject,
+    key: String,
+    default: String val): String val =>
+    try
+      match args(key)?
+      | let s: String => s
+      else default
+      end
+    else default
+    end
 
   fun _send_result_text(id_val: ReqId, text: String val) =>
     let text_item = JSONObject
@@ -269,7 +309,8 @@ actor PonyWebMCP
     end
     let offset = _get_usize_arg(args, "offset", 0)
     let limit = _get_usize_arg(args, "limit", 15_000)
-    let kind = ChromiumFetchPage(url, offset, limit)
+    let format = _get_str_arg(args, "format", "markdown")
+    let kind = ChromiumFetchPage(url, offset, limit, format)
     if not ChromiumRunner.run(_get_auth(), this, id_val, kind) then
       _send_error(id_val, -32603, "Failed to start Chromium process")
     end

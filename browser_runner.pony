@@ -12,17 +12,20 @@ class val FetchPage
   let offset: USize
   let limit: USize
   let auth: (String val | None)
+  let format: String val
 
   new val create(
     url': String,
     offset': USize = 0,
     limit': USize = 15_000,
-    auth': (String val | None) = None)
+    auth': (String val | None) = None,
+    format': String val = "markdown")
   =>
     url = url'
     offset = offset'
     limit = limit'
     auth = auth'
+    format = format'
 
 class val ChromiumFetchPage
   """
@@ -31,11 +34,18 @@ class val ChromiumFetchPage
   let url: String
   let offset: USize
   let limit: USize
+  let format: String val
 
-  new val create(url': String, offset': USize = 0, limit': USize = 15_000) =>
+  new val create(
+    url': String,
+    offset': USize = 0,
+    limit': USize = 15_000,
+    format': String val = "markdown")
+  =>
     url = url'
     offset = offset'
     limit = limit'
+    format = format'
 
 type FetchKind is (FetchPage | ChromiumFetchPage)
 
@@ -208,14 +218,15 @@ class ProcessFetchNotify is ProcessNotify
           end
         _mcp.deliver_fetch_http_error(_id_val, http, detail)
       elseif (http >= 200) and (http < 400) then
-        _mcp.deliver_fetch_result(_id_val, p.url, body, p.offset, p.limit)
+        _mcp.deliver_fetch_result(_id_val, p.url, body, p.offset,
+          p.limit, p.format)
       else
         _mcp.deliver_fetch_http_error(_id_val, http, _excerpt(body))
       end
     | let cp: ChromiumFetchPage =>
       if exit == 0 then
         _mcp.deliver_fetch_result(_id_val, cp.url, body, cp.offset,
-          cp.limit)
+          cp.limit, cp.format)
       else
         _mcp.deliver_fetch_error(_id_val, exit)
       end
