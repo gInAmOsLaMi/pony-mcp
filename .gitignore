@@ -1,3 +1,4 @@
 pony-mcp
 pony-mcp-text
 build/
+*.bak-*
