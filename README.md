@@ -31,12 +31,15 @@ mv pony-mcp pony-mcp-text
 ## MCP Server Configuration
 
 ### OpenCode
-Add to `~/.config/opencode/mcp.json`:
+Add to `~/.config/opencode/opencode.json`:
 ```json
 {
-  "mcpServers": {
-    "pony-web": {
-      "command": "/path/to/pony-mcp/pony-mcp-text"
+  "mcp": {
+    "servers": {
+      "pony-web": {
+        "type": "local",
+        "command": ["/path/to/pony-mcp/pony-mcp-text"]
+      }
     }
   }
 }
@@ -65,6 +68,26 @@ Add to `~/.codex/mcp.json`:
   }
 }
 ```
+
+### Qwen Code (Alibaba)
+Either run:
+```bash
+qwen mcp add pony-web /path/to/pony-mcp/pony-mcp-text
+```
+or add to `~/.qwen/settings.json` (or `.qwen/settings.json` in the project):
+```json
+{
+  "mcpServers": {
+    "pony-web": {
+      "command": "/path/to/pony-mcp/pony-mcp-text",
+      "args": [],
+      "env": {},
+      "trust": true
+    }
+  }
+}
+```
+`trust: true` skips the per-call approval prompt; drop it to keep approvals on.
 
 ### OpenClaw
 Add to `~/.config/openclaw/mcp.json`:
