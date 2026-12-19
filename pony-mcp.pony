@@ -90,6 +90,12 @@ actor PonyWebMCP
   be deliver_fetch_error(id_val: ReqId, code: I32) =>
     _send_error(id_val, -32603, "Fetch failed with exit code: " + code.string())
 
+  be deliver_fetch_http_error(id_val: ReqId, http: I64, detail: String val) =>
+    _send_error(
+      id_val,
+      -32603,
+      "HTTP " + http.string() + " -- " + detail)
+
   fun _get_usize_arg(args: JSONObject, key: String, default: USize): USize =>
     try
       match args(key)?
@@ -103,7 +109,7 @@ actor PonyWebMCP
     let capabilities = JSONObject.update("tools", JSONObject)
     let server_info = JSONObject
       .update("name", "PonyWebMCP")
-      .update("version", "0.5.0")
+      .update("version", "0.6.0")
     JSONObject
       .update("protocolVersion", version)
       .update("capabilities", capabilities)
@@ -133,7 +139,7 @@ actor PonyWebMCP
 
     let fetch_tool = JSONObject
       .update("name", "fetch")
-      .update("description", "Fetch web page via curl, return cleaned text")
+      .update("description", "Fetch web page via curl, return cleaned text; HTTP 4xx/5xx responses surface as errors, not content")
       .update("inputSchema", input_schema)
 
     let browser_tool = JSONObject

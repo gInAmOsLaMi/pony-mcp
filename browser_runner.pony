@@ -46,10 +46,13 @@ primitive CurlRunner
   """
     let curl = FilePath(FileAuth(auth), "/usr/bin/curl")
     let notify = recover iso ProcessFetchNotify(mcp, id_val, kind) end
+    // curl sends the page body to stderr (--output) and the final HTTP
+    // status code to stdout (--write-out), keeping status out of content.
     let args: Array[String] val =
       recover val
         [ "curl"; "-sL"; "--proto"; "=http,https"; "--max-time"; "15"
           "-A"; "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"
+          "--output"; "/dev/stderr"; "--write-out"; "%{http_code}"
           kind.url ]
       end
 
@@ -128,12 +131,19 @@ primitive ChromiumRunner
 
 class ProcessFetchNotify is ProcessNotify
   """
-  Handles stdout from curl or headless Chromium processes.
+  Handles output from curl or headless Chromium.
+
+  curl (FetchPage): the HTTP status arrives on stdout via --write-out and
+  the body on stderr via --output, so a 4xx/5xx response surfaces as an
+  error with an excerpt instead of being served as page content.
+
+  Chromium: the DOM dump arrives on stdout; stderr is browser chatter.
   """
   let _mcp: PonyWebMCP tag
   let _id_val: ReqId
   let _kind: FetchKind
-  var _out: String iso = recover iso String end
+  var _body: String iso = recover String end
+  var _status: String iso = recover String end
 
   new iso create(mcp: PonyWebMCP tag, id_val: ReqId, kind: FetchKind) =>
     _mcp = mcp
@@ -141,23 +151,54 @@ class ProcessFetchNotify is ProcessNotify
     _kind = kind
 
   fun ref stdout(process: ProcessMonitor ref, data: Array[U8] iso) =>
-    _out.append(consume data)
+    match \exhaustive\ _kind
+    | let p: FetchPage => _status.append(consume data)
+    | let cp: ChromiumFetchPage => _body.append(consume data)
+    end
+
+  fun ref stderr(process: ProcessMonitor ref, data: Array[U8] iso) =>
+    match \exhaustive\ _kind
+    | let p: FetchPage => _body.append(consume data)
+    | let cp: ChromiumFetchPage => None
+    end
 
   fun ref dispose(process: ProcessMonitor ref, status: ProcessExitStatus) =>
-    let code: I32 =
+    let exit: I32 =
       match status
       | let e: Exited => e.exit_code()
       else -1
       end
-    let body: String val = _out = recover iso String end
-    if code == 0 then
-      match \exhaustive\ _kind
-      | let p: FetchPage =>
+    let body: String val = _body = recover String end
+    (let http, let have_http) = _parse_http(_status = recover String end)
+    match \exhaustive\ _kind
+    | let p: FetchPage =>
+      if (not have_http) or (exit != 0) then
+        let detail =
+          if body.size() > 0 then _excerpt(body)
+          else "curl exited " + exit.string()
+          end
+        _mcp.deliver_fetch_http_error(_id_val, http, detail)
+      elseif (http >= 200) and (http < 400) then
         _mcp.deliver_fetch_result(_id_val, body, p.offset, p.limit)
-      | let cp: ChromiumFetchPage =>
-        _mcp.deliver_fetch_result(_id_val, body, cp.offset, cp.limit)
+      else
+        _mcp.deliver_fetch_http_error(_id_val, http, _excerpt(body))
       end
-    else
-      _mcp.deliver_fetch_error(_id_val, code)
+    | let cp: ChromiumFetchPage =>
+      if exit == 0 then
+        _mcp.deliver_fetch_result(_id_val, body, cp.offset, cp.limit)
+      else
+        _mcp.deliver_fetch_error(_id_val, exit)
+      end
     end
+
+  fun tag _parse_http(text: String val): (I64, Bool) =>
+    try
+      (text.trim().i64()?, true)
+    else
+      (0, false)
+    end
+
+  fun tag _excerpt(body: String val): String val =>
+    let cut = body.trim()
+    if cut.size() > 300 then cut.substring(0, 300) + "..." else cut end
 
