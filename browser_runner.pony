@@ -208,13 +208,14 @@ class ProcessFetchNotify is ProcessNotify
           end
         _mcp.deliver_fetch_http_error(_id_val, http, detail)
       elseif (http >= 200) and (http < 400) then
-        _mcp.deliver_fetch_result(_id_val, body, p.offset, p.limit)
+        _mcp.deliver_fetch_result(_id_val, p.url, body, p.offset, p.limit)
       else
         _mcp.deliver_fetch_http_error(_id_val, http, _excerpt(body))
       end
     | let cp: ChromiumFetchPage =>
       if exit == 0 then
-        _mcp.deliver_fetch_result(_id_val, body, cp.offset, cp.limit)
+        _mcp.deliver_fetch_result(_id_val, cp.url, body, cp.offset,
+          cp.limit)
       else
         _mcp.deliver_fetch_error(_id_val, exit)
       end

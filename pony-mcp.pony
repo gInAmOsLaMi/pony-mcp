@@ -1,7 +1,20 @@
+use "collections"
 use "files"
 use "json"
+use "time"
 
 type ReqId is (I64 | String | None)
+
+class \nodoc\ val CacheEntry
+  """
+  A delivered fetch text with its expiry (wall-clock seconds).
+  """
+  let text: String val
+  let expires: U64
+
+  new val create(text': String val, expires': U64) =>
+    text = text'
+    expires = expires'
 
 actor PonyWebMCP
   """
@@ -9,6 +22,7 @@ actor PonyWebMCP
   """
   let _env: Env
   let _gh_token: (String val | None)
+  var _cache: Map[String val, CacheEntry val] = _cache.create()
 
   new create(env: Env) =>
     _env = env
@@ -67,12 +81,14 @@ actor PonyWebMCP
 
   be deliver_fetch_result(
     id_val: ReqId,
+    url: String val,
     body: String val,
     offset: USize = 0,
     limit: USize = 15_000)
   =>
   """
-  Delivers fetch results to the client with title and cleaned content.
+  Delivers fetch results to the client with title and cleaned content,
+  caching the delivered text briefly so repeat reads cost nothing.
   """
     let title = HTMLCleaner.extract_title(body.clone())
     (let cleaned, let total, let has_more) =
@@ -84,9 +100,14 @@ actor PonyWebMCP
       else
         ""
       end
+    let text: String val = header + cleaned
+    if _cache.size() > 48 then _cache.clear() end
+    let five_min: U64 = Time.millis() + 300_000
+    _cache.update(_cache_key(url, offset, limit),
+      CacheEntry(text, five_min))
     let text_item = JSONObject
       .update("type", "text")
-      .update("text", header + cleaned)
+      .update("text", text)
     let result = JSONObject.update("content", JSONArray.push(text_item))
     _send_response(id_val, result)
 
@@ -112,7 +133,7 @@ actor PonyWebMCP
     let capabilities = JSONObject.update("tools", JSONObject)
     let server_info = JSONObject
       .update("name", "PonyWebMCP")
-      .update("version", "0.7.0")
+      .update("version", "0.8.0")
     JSONObject
       .update("protocolVersion", version)
       .update("capabilities", capabilities)
@@ -155,7 +176,7 @@ actor PonyWebMCP
       .push(browser_tool)
     JSONObject.update("tools", tools)
 
-  fun _handle_fetch(id_val: ReqId, args: JSONObject) ? =>
+  fun ref _handle_fetch(id_val: ReqId, args: JSONObject) ? =>
     let url = args("url")? as String
     if not (url.at("http://", 0) or url.at("https://", 0)) then
       _send_error(
@@ -166,12 +187,39 @@ actor PonyWebMCP
     end
     let offset = _get_usize_arg(args, "offset", 0)
     let limit = _get_usize_arg(args, "limit", 15_000)
+    let key = _cache_key(url, offset, limit)
+    let now = Time.millis()
+    if _cache.contains(key) then
+      try
+        let hit = _cache(key)?
+        if hit.expires > now then
+          _send_result_text(id_val, hit.text)
+          return
+        end
+      end
+      _cache.remove(key)?
+    end
     let auth: (String val | None) =
       if url.at("https://api.github.com/", 0) then _gh_token else None end
     let kind = FetchPage(url, offset, limit, auth)
     if not CurlRunner.run(_get_auth(), this, id_val, kind) then
       _send_error(id_val, -32603, "Failed to start curl process")
     end
+
+  fun tag _cache_key(
+    url: String val,
+    offset: USize,
+    limit: USize): String val =>
+    let k: String val =
+      recover val url + "\t" + offset.string() + "\t" + limit.string() end
+    k
+
+  fun _send_result_text(id_val: ReqId, text: String val) =>
+    let text_item = JSONObject
+      .update("type", "text")
+      .update("text", text)
+    _send_response(id_val,
+      JSONObject.update("content", JSONArray.push(text_item)))
 
   fun tag _env_var(env: Env, key: String val): String val =>
     """
