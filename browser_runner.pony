@@ -211,6 +211,11 @@ primitive ChromiumRunner
             "--no-sandbox"
             "--disable-gpu"
             "--disable-dev-shm-usage"
+            "--disable-extensions"
+            "--disable-background-networking"
+            "--mute-audio"
+            "--no-first-run"
+            "--blink-settings=imagesEnabled=false"
             "--timeout=15000"
             kind.url ]
         end

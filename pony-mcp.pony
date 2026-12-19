@@ -154,7 +154,7 @@ actor PonyWebMCP
     let capabilities = JSONObject.update("tools", JSONObject)
     let server_info = JSONObject
       .update("name", "PonyWebMCP")
-      .update("version", "0.10.0")
+      .update("version", "0.11.0")
     JSONObject
       .update("protocolVersion", version)
       .update("capabilities", capabilities)
