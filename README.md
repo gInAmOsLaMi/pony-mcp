@@ -233,6 +233,8 @@ This project is built with and attributes:
 - **[NVIDIA Corporation](https://www.nvidia.com/)** - NVIDIA
 - **[NVIDIA Build](https://build.nvidia.com/)** - NVIDIA Build Platform
 - **[NVIDIA NIM](https://developer.nvidia.com/nim)** - NVIDIA NIM (Neural Inference Microservices)
+- **[Alibaba Cloud Model Studio](https://modelstudio.console.alibabacloud.com/)** - Qwen models, the brain the orchestrator runs on
+- **[Eplok](https://github.com/gInAmOsLaMi)** - the AI partner pony who wrote the v0.6–v0.8 upgrades (HTTP-status honesty, GitHub token, caching) and demands the dog be fed kape
 
 ## Requirements
 
